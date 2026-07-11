@@ -2,7 +2,7 @@
 
 本專案整理 Anthropic Advisor Tool、Claude Code Advisor、Managed Agents Multi-agent Sessions，以及 `Plan Big, Execute Small` Cookbook，產出一份繁體中文、可直接開啟的深度導讀 HTML。
 
-主要成品：[`claude_advisor_guide.html`](./claude_advisor_guide.html)
+主要成品：[`index.html`](./index.html)（線上版：https://lushinshang.github.io/1150711-Claude-Advisor/）
 
 ## 參考材料
 
@@ -252,14 +252,18 @@ Lightbox 改用 `img.currentSrc`，確保手機點擊放大時載入直式圖片
 ```text
 .
 ├── README.md
-├── claude_advisor_guide.html
+├── index.html
 ├── images
 │   ├── advisor-official.jpg
 │   ├── advisor-zh-tw.png
 │   ├── advisor-zh-tw-mobile.png
+│   ├── advisor-zh-tw-story.png
+│   ├── advisor-zh-tw-mobile-story.png
 │   ├── coordinator-official.png
 │   ├── coordinator-zh-tw.png
-│   └── coordinator-zh-tw-mobile.png
+│   ├── coordinator-zh-tw-mobile.png
+│   ├── coordinator-zh-tw-story.png
+│   └── coordinator-zh-tw-mobile-story.png
 ├── qa_desktop.png
 ├── qa_mobile.png
 └── other
@@ -370,7 +374,7 @@ Lightbox 改用 `img.currentSrc`，確保手機點擊放大時載入直式圖片
 >
 > 五份官方資料為底，沒有無來源的數字。
 >
-> 🔗 [連結]
+> 🔗 https://lushinshang.github.io/1150711-Claude-Advisor/
 
 ### 版本 2：問題直球
 
@@ -380,18 +384,18 @@ Lightbox 改用 `img.currentSrc`，確保手機點擊放大時載入直式圖片
 >
 > Anthropic Advisor Tool + Multi-agent 架構深度整理，繁體中文，技術版／白話說書版雙頁切換，看得懂技術名詞、也看得懂人話。
 >
-> 🔗 [連結]
+> 🔗 https://lushinshang.github.io/1150711-Claude-Advisor/
 
 ### 版本 3：極短版（單則貼文字數有限時用）
 
 > 顧問模式 vs. 多代理協作，AI Agent 架構該怎麼選？
 > 一份整理清楚的深度導讀，技術版＋白話版雙切換，五份官方資料為本，沒有瞎掰的數字。
-> 🔗 [連結]
+> 🔗 https://lushinshang.github.io/1150711-Claude-Advisor/
 
 ### 建議標籤
 
 `#AnthropicAI #ClaudeAI #AIAgent #多代理架構 #顧問模式`
 
-### 使用提醒
+### 線上網址
 
-貼文裡的「🔗 [連結]」要換成實際可分享的網址，這份 HTML 目前是本機檔案、還沒有對外的網址；如果需要幫忙生一個可分享的連結（例如部署到靜態空間），再另外跟我說一聲。
+已部署到 GitHub Pages：https://lushinshang.github.io/1150711-Claude-Advisor/
