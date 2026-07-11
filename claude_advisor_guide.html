@@ -1,0 +1,1100 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>當「智商」遇上「經濟學」：Anthropic 顧問模式與多代理協調架構深度剖析</title>
+  
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&amp;family=Outfit:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  
+  <!-- Mermaid.js for dynamic diagrams -->
+  <script type="module">
+    import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.esm.min.mjs';
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'neutral',
+      securityLevel: 'loose',
+      fontFamily: '"Noto Sans TC", sans-serif'
+    });
+    // Diagrams only render when their panel is first shown, otherwise a hidden
+    // (display:none) panel would render a zero-width SVG.
+    window.__mermaidRendered = {};
+    window.__mermaidRenderPanel = function (panelId) {
+      if (window.__mermaidRendered[panelId]) return;
+      var nodes = document.querySelectorAll('#' + panelId + ' .mermaid');
+      if (nodes.length) {
+        mermaid.run({ nodes: Array.prototype.slice.call(nodes) });
+      }
+      window.__mermaidRendered[panelId] = true;
+    };
+
+    // Tab activation lives here (not in the classic script at the bottom of
+    // <body>) because type="module" scripts are always deferred, so this code
+    // actually runs *after* any plain <script> placed later in the document.
+    // Keeping activation + the initial Mermaid render in one deferred script
+    // avoids a race between "which panel is active" and "render the visible one".
+    window.__activateTab = function (targetId, updateHash) {
+      document.querySelectorAll(".tab-panel").forEach(function (panel) {
+        var isTarget = panel.id === targetId;
+        panel.classList.toggle("active", isTarget);
+        if (isTarget) {
+          panel.removeAttribute("hidden");
+        } else {
+          panel.setAttribute("hidden", "");
+        }
+      });
+      document.querySelectorAll(".tab-btn").forEach(function (btn) {
+        var isTarget = btn.dataset.target === targetId;
+        btn.classList.toggle("active", isTarget);
+        btn.setAttribute("aria-selected", isTarget ? "true" : "false");
+      });
+      window.__mermaidRenderPanel(targetId);
+      if (updateHash !== false) {
+        history.replaceState(null, "", targetId === "panel-story" ? "#story" : "#tech");
+      }
+    };
+
+    var initialHash = window.location.hash;
+    if (initialHash && initialHash.indexOf("#story") === 0) {
+      window.__activateTab("panel-story", false);
+      if (initialHash.length > "#story".length) {
+        var targetEl = document.getElementById(initialHash.slice(1));
+        if (targetEl) {
+          setTimeout(function () { targetEl.scrollIntoView(); }, 0);
+        }
+      }
+    } else {
+      window.__mermaidRenderPanel("panel-tech");
+    }
+  </script>
+
+  <style>
+    /* Base Variables & Reset */
+    :root {
+      --bg-color: #f9f7f4;
+      --text-color: #1a1a1a;
+      --primary-color: #d97757; /* Anthropic Clay */
+      --secondary-color: #111827;
+      --border-color: #e5e5e0;
+      --card-bg: #ffffff;
+      --code-bg: #1e1e1e;
+      --code-text: #f8f8f2;
+      --max-width: 1120px;
+      --body-width: 760px;
+      
+      /* Alerts */
+      --note-bg: #eff6ff;
+      --note-border: #bfdbfe;
+      --note-text: #1e3a8a;
+      --tip-bg: #f0fdf4;
+      --tip-border: #bbf7d0;
+      --tip-text: #14532d;
+      --warn-bg: #fffbeb;
+      --warn-border: #fef3c7;
+      --warn-text: #78350f;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background-color: var(--bg-color);
+      color: var(--text-color);
+      font-family: "Outfit", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+      line-height: 1.72;
+      font-size: 17px;
+      padding: 0 24px;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    /* Page Layout */
+    .container {
+      max-width: var(--max-width);
+      margin: 0 auto;
+      padding: 60px 0 100px 0;
+    }
+
+    header {
+      max-width: var(--body-width);
+      margin: 0 auto 50px auto;
+      text-align: center;
+    }
+
+    .meta-tag {
+      display: inline-block;
+      background-color: rgba(217, 119, 87, 0.1);
+      color: var(--primary-color);
+      padding: 4px 12px;
+      border-radius: 20px;
+      font-size: 14px;
+      font-weight: 600;
+      margin-bottom: 16px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    h1 {
+      font-size: 2.5rem;
+      font-weight: 700;
+      color: var(--secondary-color);
+      line-height: 1.25;
+      text-wrap: balance;
+      margin-bottom: 20px;
+      letter-spacing: 0;
+    }
+
+    .subtitle {
+      font-size: 1.15rem;
+      color: #666;
+      font-weight: 400;
+      max-width: 600px;
+      margin: 0 auto;
+    }
+
+    /* Table of Contents */
+    .toc {
+      max-width: var(--body-width);
+      margin: 0 auto 40px auto;
+      background: var(--card-bg);
+      border: 1px solid var(--border-color);
+      border-radius: 12px;
+      padding: 24px;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.02);
+    }
+
+    .toc-title {
+      font-weight: 700;
+      font-size: 16px;
+      color: var(--secondary-color);
+      margin-bottom: 12px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .toc-title::before {
+      content: "⚓";
+    }
+
+    .toc ul {
+      list-style: none;
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 8px;
+    }
+
+    @media (min-width: 640px) {
+      .toc ul {
+        grid-template-columns: 1fr 1fr;
+      }
+    }
+
+    .toc a {
+      color: #555;
+      text-decoration: none;
+      font-size: 15px;
+      transition: color 0.2s ease;
+    }
+
+    .toc a:hover {
+      color: var(--primary-color);
+    }
+
+    /* Main Article Style */
+    article {
+      max-width: var(--body-width);
+      margin: 0 auto;
+    }
+
+    p {
+      margin-bottom: 24px;
+    }
+
+    h2 {
+      font-size: 1.75rem;
+      font-weight: 700;
+      color: var(--secondary-color);
+      margin: 48px 0 20px 0;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--border-color);
+      text-wrap: balance;
+    }
+
+    h3 {
+      font-size: 1.3rem;
+      font-weight: 600;
+      color: var(--secondary-color);
+      margin: 32px 0 16px 0;
+    }
+
+    /* Lists */
+    ul, ol {
+      margin-bottom: 24px;
+      padding-left: 24px;
+    }
+
+    li {
+      margin-bottom: 8px;
+    }
+
+    /* Code Blocks */
+    pre {
+      background-color: var(--code-bg);
+      color: var(--code-text);
+      padding: 20px;
+      border-radius: 10px;
+      overflow-x: auto;
+      margin-bottom: 24px;
+      font-family: "Fira Code", "Consolas", "Courier New", monospace;
+      font-size: 14.5px;
+      line-height: 1.5;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.05);
+      border: 1px solid #2e2e2e;
+    }
+
+    code {
+      font-family: "Fira Code", "Consolas", monospace;
+      background-color: rgba(27, 31, 35, 0.05);
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-size: 14px;
+    }
+
+    pre code {
+      background-color: transparent;
+      padding: 0;
+      border-radius: 0;
+      font-size: inherit;
+    }
+
+    /* Infographic Figures */
+    figure.section-figure {
+      margin: 32px auto;
+      text-align: center;
+      max-width: var(--body-width);
+    }
+    
+    figure.section-figure img {
+      width: 100%;
+      max-width: 100%;
+      height: auto;
+      border-radius: 8px;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.06);
+      border: 1px solid var(--border-color);
+      cursor: zoom-in;
+      transition: transform 0.25s ease, box-shadow 0.25s ease;
+    }
+
+    figure.section-figure.official {
+      max-width: 860px;
+      padding: 16px;
+      background: #fff;
+      border: 1px solid var(--border-color);
+      border-radius: 8px;
+    }
+
+    figure.section-figure.localized {
+      max-width: 860px;
+      margin-top: 18px;
+    }
+
+    figure.section-figure.localized img {
+      aspect-ratio: 16 / 9;
+      object-fit: contain;
+      background: #f7f3ed;
+    }
+
+    .source-list {
+      max-width: var(--body-width);
+      margin: 0 auto 40px;
+      padding: 22px 24px;
+      background: #fff;
+      border: 1px solid var(--border-color);
+      border-left: 4px solid var(--primary-color);
+      border-radius: 0 8px 8px 0;
+    }
+
+    .source-list h2 {
+      margin: 0 0 12px;
+      padding: 0;
+      border: 0;
+      font-size: 1.1rem;
+    }
+
+    .source-list ol { margin-bottom: 0; }
+    .source-list li { margin-bottom: 6px; }
+    
+    figure.section-figure img:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.12);
+    }
+
+    /* Mermaid Container */
+    .mermaid-container {
+      background: var(--card-bg);
+      border: 1px solid var(--border-color);
+      border-radius: 12px;
+      padding: 24px;
+      margin: 32px 0;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.02);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      overflow-x: auto;
+    }
+
+    .mermaid-caption, .figure-caption {
+      margin-top: 12px;
+      font-size: 14px;
+      color: #666;
+      text-align: center;
+      font-weight: 500;
+    }
+
+    /* Table Styles */
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-bottom: 32px;
+      background-color: var(--card-bg);
+      border-radius: 10px;
+      overflow: hidden;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.02);
+      border: 1px solid var(--border-color);
+    }
+
+    .table-scroll {
+      width: 100%;
+      overflow-x: auto;
+      margin-bottom: 32px;
+    }
+
+    .table-scroll table {
+      min-width: 680px;
+      margin-bottom: 0;
+    }
+
+    th, td {
+      padding: 14px 18px;
+      text-align: left;
+      border-bottom: 1px solid var(--border-color);
+    }
+
+    th {
+      background-color: #f5f5f0;
+      color: var(--secondary-color);
+      font-weight: 700;
+      font-size: 15px;
+    }
+
+    tr:last-child td {
+      border-bottom: none;
+    }
+
+    /* Alert / Callout Boxes */
+    .alert {
+      padding: 20px;
+      border-left: 4px solid;
+      border-radius: 0 8px 8px 0;
+      margin-bottom: 28px;
+    }
+
+    .alert-title {
+      font-weight: 700;
+      font-size: 15px;
+      margin-bottom: 6px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .alert-note {
+      background-color: var(--note-bg);
+      border-left-color: var(--note-border);
+      color: var(--note-text);
+    }
+
+    .alert-tip {
+      background-color: var(--tip-bg);
+      border-left-color: var(--tip-border);
+      color: var(--tip-text);
+    }
+
+    .alert-warning {
+      background-color: var(--warn-bg);
+      border-left-color: var(--warn-border);
+      color: var(--warn-text);
+    }
+
+    /* Links */
+    a {
+      color: var(--primary-color);
+      text-decoration: underline;
+      text-underline-offset: 3px;
+      transition: color 0.2s ease;
+    }
+
+    a:hover {
+      color: var(--secondary-color);
+    }
+
+    /* Footer */
+    footer {
+      max-width: var(--body-width);
+      margin: 80px auto 0 auto;
+      padding-top: 24px;
+      border-top: 1px solid var(--border-color);
+      text-align: center;
+      font-size: 14px;
+      color: #888;
+    }
+
+    /* Scroll to Top Button */
+    #back-to-top {
+      position: fixed;
+      bottom: 30px;
+      right: 30px;
+      background-color: var(--primary-color);
+      color: white;
+      border: none;
+      width: 44px;
+      height: 44px;
+      border-radius: 50%;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 18px;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+      opacity: 0;
+      transition: opacity 0.3s, transform 0.3s;
+      z-index: 99;
+      transform: translateY(10px);
+    }
+
+    #back-to-top.show {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    #back-to-top:hover {
+      background-color: var(--secondary-color);
+    }
+
+    /* Lightbox Overlay */
+    .lightbox {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 200;
+      background: rgba(26, 26, 26, 0.92);
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      cursor: zoom-out;
+    }
+    
+    .lightbox.is-open {
+      display: flex;
+    }
+    
+    .lightbox img {
+      max-width: 96vw;
+      max-height: 92vh;
+      width: auto;
+      height: auto;
+      border-radius: 8px;
+      box-shadow: 0 12px 48px rgba(0, 0, 0, 0.5);
+    }
+    
+    .lightbox .lightbox-hint {
+      position: absolute;
+      top: 20px;
+      right: 24px;
+      color: rgba(255, 255, 255, 0.75);
+      font-size: 14px;
+    }
+
+    /* Version Tab Switch */
+    .tab-switch {
+      display: flex;
+      gap: 4px;
+      max-width: var(--body-width);
+      margin: 0 auto 36px;
+      border-bottom: 1px solid var(--border-color);
+    }
+
+    .tab-btn {
+      appearance: none;
+      -webkit-appearance: none;
+      background: none;
+      border: none;
+      font-family: inherit;
+      font-weight: 600;
+      font-size: 15.5px;
+      color: #888;
+      padding: 10px 8px 14px;
+      cursor: pointer;
+      border-bottom: 3px solid transparent;
+      margin-bottom: -1px;
+      transition: color 0.2s ease, border-color 0.2s ease;
+    }
+
+    .tab-btn:hover {
+      color: var(--secondary-color);
+    }
+
+    .tab-btn.active {
+      color: var(--primary-color);
+      border-bottom-color: var(--primary-color);
+    }
+
+    .tab-panel {
+      display: none;
+    }
+
+    .tab-panel.active {
+      display: block;
+    }
+
+    /* Emphasis marker for key conclusions, limits, and risk callouts */
+    strong.key-point {
+      background-color: rgba(217, 119, 87, 0.14);
+      padding: 0 4px;
+      border-radius: 4px;
+      box-decoration-break: clone;
+      -webkit-box-decoration-break: clone;
+    }
+
+    /* Responsive adjustments */
+    @media (max-width: 768px) {
+      body {
+        font-size: 16px;
+        padding: 0 16px;
+      }
+      h1 {
+        font-size: 2rem;
+      }
+      .container {
+        padding: 40px 0 60px 0;
+      }
+      figure.section-figure.localized img {
+        aspect-ratio: 9 / 16;
+      }
+      figure.section-figure.official {
+        padding: 8px;
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <div class="container">
+    <header>
+      <div class="meta-tag">Deep Reader Guide</div>
+      <h1>當「智商」遇上「經濟學」：Anthropic 顧問模式與多代理協調架構深度剖析</h1>
+      <p class="subtitle">如何平衡 AI Agent 系統中的「決策品質」與「Token 費率」？這是 Anthropic 給出的一整套軟體工程實踐方針。</p>
+    </header>
+
+    <div class="tab-switch" role="tablist" aria-label="版本切換">
+      <button type="button" class="tab-btn active" id="tab-btn-tech" role="tab" aria-selected="true" aria-controls="panel-tech" data-target="panel-tech">技術版</button>
+      <button type="button" class="tab-btn" id="tab-btn-story" role="tab" aria-selected="false" aria-controls="panel-story" data-target="panel-story">白話版</button>
+    </div>
+
+    <div id="panel-tech" class="tab-panel active" role="tabpanel" aria-labelledby="tab-btn-tech">
+    <section class="source-list" aria-labelledby="tech-source-title">
+      <h2 id="tech-source-title">本文依據的五份材料</h2>
+      <ol>
+        <li><a href="https://x.com/ClaudeDevs/status/2074606058128224365" target="_blank" rel="noopener">ClaudeDevs：Fable 5 Advisor 模式示意</a></li>
+        <li><a href="https://platform.claude.com/docs/en/agents-and-tools/tool-use/advisor-tool" target="_blank" rel="noopener">Claude Platform：Advisor Tool</a></li>
+        <li><a href="https://code.claude.com/docs/zh-TW/advisor" target="_blank" rel="noopener">Claude Code：使用顧問工具升級困難決策</a></li>
+        <li><a href="https://platform.claude.com/docs/en/managed-agents/multi-agent" target="_blank" rel="noopener">Claude Platform：Multi-agent Sessions</a></li>
+        <li><a href="https://github.com/anthropics/claude-cookbooks/blob/main/managed_agents/CMA_plan_big_execute_small.ipynb" target="_blank" rel="noopener">Claude Cookbook：Plan Big, Execute Small</a></li>
+      </ol>
+    </section>
+
+    <div class="toc">
+      <div class="toc-title">閱讀導覽</div>
+      <ul>
+        <li><a href="#tech-section-1">問題不只是模型夠不夠強</a></li>
+        <li><a href="#tech-section-2">Advisor：卡住時找顧問</a></li>
+        <li><a href="#tech-section-3">Claude Code 如何落地</a></li>
+        <li><a href="#tech-section-4">Multi-agent：把工作分出去</a></li>
+        <li><a href="#tech-section-5">真正困難的工程邊界</a></li>
+        <li><a href="#tech-section-6">最後該怎麼選</a></li>
+      </ul>
+    </div>
+
+    <article>
+      <p>這五份材料其實在回答同一個現實問題：一個 AI Agent 要把事情做完，最貴的地方往往不是最後那幾句答案，而是前面大量的閱讀、搜尋、測試與反覆嘗試。可是，如果一路都用最便宜的模型，真正需要判斷的時刻又可能走錯。</p>
+
+      <p>因此，關鍵並不是簡單地把「大模型」換成「小模型」，而是先分清楚兩種工作：哪一些步驟只是消耗大量 Token 的執行，哪一些時刻會決定整條路線。Anthropic 提供的 Advisor Tool 與 Managed Agents，正是針對這兩種工作型態提出的不同做法。</p>
+
+      <div class="table-scroll" role="region" aria-label="核心技術角色對照表" tabindex="0">
+        <table>
+          <thead><tr><th>技術用語</th><th>白話角色</th><th>它實際做什麼</th></tr></thead>
+          <tbody>
+            <tr><td><code>Executor</code></td><td>主要工作者</td><td>一路執行任務，最後也由它交出答案</td></tr>
+            <tr><td><code>Advisor</code></td><td>被臨時請來的顧問</td><td>只提供方向，不會接手整份工作</td></tr>
+            <tr><td><code>Coordinator</code></td><td>分派工作的組長</td><td>拆分任務、收回結果，再組合成答案</td></tr>
+            <tr><td><code>Worker</code>／Subagent</td><td>接下子任務的成員</td><td>在自己的對話空間中完成一件明確工作</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="tech-section-1">問題不只是模型夠不夠強，而是能力花在哪裡</h2>
+
+      <p>想像一個工程 Agent 正在修大型系統。它可能要讀幾十個檔案、執行測試、追蹤日誌，最後才需要決定真正的根因。若從頭到尾都讓最強模型處理，品質可能很好，但大量例行閱讀也會以最高費率計價。反過來，若全程只用便宜模型，省下來的成本可能又會在錯誤方向、重工與漏檢上加倍付回去。</p>
+
+      <p>更合理的設計，是<strong class="key-point">把昂貴能力放在少數關鍵位置：決定計畫、處理模糊失敗、檢查是否真的完成；把大量可界定的閱讀與操作交給較快、較便宜的模型</strong>。這不是固定的 10／90 法則，而是一個工作結構判斷：若每一步都需要最高能力，拆分便沒有意義；若任務短到沒有真正的決策點，額外協調同樣只是成本。</p>
+
+      <div class="mermaid-container">
+        <div class="mermaid">
+flowchart TD
+  U(["使用者任務"])
+  C["決策層<br/>Coordinator 或 Advisor<br/>規劃、修正路線、整合"]
+  W1["搜尋與抓取<br/>大量閱讀網頁"]
+  W2["程式碼與日誌<br/>掃描大量內容"]
+  W3["測試與工具<br/>執行可驗證操作"]
+  O(["有證據的最終結果"])
+
+  subgraph DECISION["高能力決策層"]
+    C
+  end
+  subgraph EXECUTION["高 Token 執行層"]
+    W1
+    W2
+    W3
+  end
+
+  U --> C
+  C -->|"交付清楚任務"| W1
+  C -->|"交付清楚任務"| W2
+  C -->|"交付清楚任務"| W3
+  W1 -. "證據與摘要" .-> C
+  W2 -. "發現與風險" .-> C
+  W3 -. "測試結果" .-> C
+  C --> O
+
+  classDef user fill:#e8f0f7,stroke:#3f6f8f,color:#183042,stroke-width:2px;
+  classDef decision fill:#cf7656,stroke:#703721,color:#ffffff,stroke-width:2px;
+  classDef worker fill:#ffffff,stroke:#47705a,color:#1d3327,stroke-width:2px;
+  classDef output fill:#e5f2e8,stroke:#47705a,color:#183423,stroke-width:2px;
+  class U user;
+  class C decision;
+  class W1,W2,W3 worker;
+  class O output;
+  style DECISION fill:#fff4ef,stroke:#cf7656,stroke-width:1px
+  style EXECUTION fill:#f2f7f3,stroke:#7ea68b,stroke-width:1px
+        </div>
+        <div class="mermaid-caption">圖 1：把昂貴能力留給決策，把大量 Token 留在執行層</div>
+      </div>
+
+      <h2 id="tech-section-2">Advisor：不是多開一個員工，而是卡住時找顧問</h2>
+
+      <p>Advisor Tool 的關係很像一位執行者旁邊坐著一位資深顧問。Executor 仍然是主要工作者，照常完成每一輪；當它遇到不容易判斷的路口，才在同一個 Messages API 請求中呼叫更高能力的 Advisor。顧問會讀到完整對話、工具定義、先前結果，以及 Executor 在這一輪已經寫出的內容，然後給出規劃或修正建議。客戶端不必自己再串一次模型請求。</p>
+
+      <p>從 API 角度看，Advisor 是一個 <strong class="key-point">Server Tool（由 Anthropic 伺服器代為執行的工具）</strong>。實作者不必另外寫一套「把對話複製給另一個模型」的流程；只要在原本的 Messages API 請求中宣告 Advisor Tool，Executor 便能在需要時發出 <code>server_tool_use</code>，請伺服器啟動顧問。</p>
+
+      <div class="alert alert-note">
+        <div class="alert-title">設定時只要先回答三個問題</div>
+        第一，主要工作者是誰（Executor Model）？第二，要請哪個模型當顧問（Advisor Model）？第三，單次請求最多能問幾次（<code>max_uses</code>，注意這是單次 API 請求內的上限，不是整段對話的總次數）？其他參數先使用預設值，等實測後再調整，較不容易一開始就被設定細節淹沒。
+      </div>
+
+      <figure class="section-figure official">
+        <img src="images/advisor-official.jpg" alt="官方英文圖：Sonnet 5 Executor 按需呼叫 Fable 5 Advisor">
+        <figcaption class="figure-caption">圖 2a：ClaudeDevs 發布的官方英文原圖</figcaption>
+      </figure>
+      <figure class="section-figure localized">
+        <picture>
+          <source media="(max-width: 768px)" srcset="images/advisor-zh-tw-mobile.png">
+          <img src="images/advisor-zh-tw.png" alt="中文版：執行模型每輪工作，按需呼叫顧問模型並接收策略建議">
+        </picture>
+        <figcaption class="figure-caption">圖 2b：繁體中文版；手機版改為直式閱讀</figcaption>
+      </figure>
+
+      <p>這裡最容易誤解的是：<strong class="key-point">Advisor 並不接手整份工作，也不能自行使用工具</strong>。它只讀取當下完整脈絡，提供方向，之後仍由 Executor 寫完答案。成本節省來自「最強模型不必生成全部輸出」，不是因為顧問呼叫本身免費。每次顧問推理都會依顧問模型費率另外計價。</p>
+
+      <h3>真正要保存的是完整過程，不只是顧問說了什麼</h3>
+      <p>使用 Fable 5 或 Mythos 5 當顧問時，客戶端收到的可能是不可讀的 <code>advisor_redacted_result</code>；Executor 仍能在伺服器端讀到內容。這只是回應格式與可觀測性的差異，不能自行解讀為額外的隱私保證。若希望客戶端直接看到建議，可使用會回傳明文 <code>advisor_result</code> 的相容模型。</p>
+
+      <p>進入下一輪時，不要只留下最後文字答案。<strong class="key-point">完整的 <code>advisor_tool_result</code> 也要原樣存回對話紀錄</strong>，否則系統會失去「曾經問過顧問、顧問回了什麼」這段上下文。請求中也要繼續宣告同一個 Advisor Tool。</p>
+
+      <div class="alert alert-note">
+        <div class="alert-title">收到 API 回覆後怎麼處理（Response Loop）</div>
+        收到回覆後，先把完整內容存進對話紀錄（<code>messages</code>）。若狀態是「已完成」（<code>end_turn</code>），才結束；若是「顧問還在處理」（<code>pause_turn</code>），這不是錯誤，用相同設定再送一次即可；只有一般工具要求（<code>tool_use</code>）才需要由你的程式實際執行工具。
+      </div>
+
+      <div class="alert alert-tip">
+        <div class="alert-title">快取何時才划算</div>
+        Advisor-side caching 在每段對話呼叫不超過兩次時，寫入成本通常高於節省；<strong class="key-point">約到第三次呼叫才打平</strong>。短任務先別開，長 Agent Loop 才值得評估，而且設定應在整段對話中保持一致。
+      </div>
+
+      <div class="alert alert-tip">
+        <div class="alert-title">顧問話太多，可以設上限</div>
+        在工具設定加上 <code>max_tokens</code>（最低 1024），可以直接限制顧問單次回覆的長度。官方在一個困難推理測試（40 組樣本）中，把上限設為 2048 後，顧問平均輸出量約減少 7 倍，幾乎沒有被截斷，也沒有測到明顯的品質下降；但這是特定測試場景下的結果，不是每種任務都保證同樣效果，設定值超過顧問模型本身的輸出上限也會直接被拒絕。
+      </div>
+
+      <h2 id="tech-section-3">Claude Code 如何把顧問放進日常開發</h2>
+
+      <p>Claude Code 把底層機制包成三種入口：用 <code>claude --advisor opus</code> 只在當次 Session 啟用、在設定檔寫入 <code>{"advisorModel":"opus"}</code> 作為預設，或在對話裡用 <code>/advisor</code> 切換。實際呼叫時機仍由主要模型決定，常見位置是提交方案前、錯誤反覆發生時，以及宣布完成前。</p>
+
+      <p>模型也不是任意配對。<strong class="key-point">顧問能力必須不低於主要模型</strong>；Claude Code 會在送出請求前檢查，不相容的顧問不會被附加。這項功能目前仍屬實驗性，Claude Code 至少需要 v2.1.98；Fable 5 需要 v2.1.170 以上及組織存取權，而且<strong class="key-point">只支援 Anthropic API，不適用於 Bedrock、Google Cloud Agent Platform 或 Microsoft Foundry</strong>。</p>
+
+      <div class="table-scroll" role="region" aria-label="主要模型與顧問模型配對表" tabindex="0">
+        <table>
+          <thead><tr><th>主要模型</th><th>可接受的顧問</th><th>白話解讀</th></tr></thead>
+          <tbody>
+            <tr><td>Haiku 4.5</td><td>Fable、Opus、Sonnet</td><td>最低成本執行者，可向更強模型求助</td></tr>
+            <tr><td>Sonnet 5</td><td>Fable、Opus、Sonnet 5</td><td>適合例行開發搭配關鍵決策升級</td></tr>
+            <tr><td>Opus 4.7 以上</td><td>Fable、Opus 4.7、Opus 4.8</td><td>高風險工作可用第二個高階模型覆核</td></tr>
+            <tr><td>Fable 5</td><td>Fable 5</td><td>最高能力層級只能配同層顧問</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <p>官方也測試過在對話進行中提醒模型「必要時請諮詢顧問」（Nudge）。這讓 Haiku 的通過率約提升 7 個百分點，但對 Sonnet 沒有可測得的改善；<strong class="key-point">官方明確指出不要對 Opus 主要模型用這招，實測反而會讓通過率略為下降</strong>。提醒的時機也很重要：若來得太早，會讓顧問在資訊不足時先被叫出來——官方數據顯示，若任務原本要到第 7 輪以後才會真正卡住，卻在第 2 輪就提醒，通過率大約會掉 3 到 4 個百分點。因此 Nudge 不是萬用咒語，應先觀察自己的任務通常在第幾輪遇到真正的不確定性，再決定要不要提醒、什麼時候提醒。</p>
+
+      <h2 id="tech-section-4">Multi-agent：不是請教，而是把工作真的分出去</h2>
+
+      <p>當問題不是「我該怎麼做」，而是「這裡有十件能同時做的事」，Advisor 就不是對的工具。Managed Agents 讓 Coordinator 建立多個獨立 Thread，把完整子任務交給 Worker。每個 Worker 有自己的模型、System Prompt、工具與對話歷史，可以平行搜尋、讀檔或測試，再把蒸餾後的結果送回 Coordinator。</p>
+
+      <p>建立 Multi-agent 的順序可以先記成四步：先定義 Worker 能做什麼，再建立 Coordinator，接著把 Worker 加進 Coordinator 的可用名單，最後才建立 Session 開始工作。這份可用名單的技術名稱是 <code>multiagent.agents</code> Roster；Coordinator 用來分派任務的工具則叫 <code>agent_toolset_20260401</code>。</p>
+
+      <p>可以把 Roster 想成建立 Coordinator 當下拍下的一張「成員名冊快照」（Snapshot）。日後即使 Worker 發布新版，既有 Coordinator 仍會指向原本版本；確認新版可用後，需要更新 Coordinator，才算真的換上新成員。</p>
+
+      <figure class="section-figure official">
+        <img src="images/coordinator-official.png" alt="官方英文圖：Fable 5 Coordinator 分派國家公園查核給 Sonnet 5 Search Worker">
+        <figcaption class="figure-caption">圖 4a：Cookbook 的官方英文架構圖</figcaption>
+      </figure>
+      <figure class="section-figure localized">
+        <picture>
+          <source media="(max-width: 768px)" srcset="images/coordinator-zh-tw-mobile.png">
+          <img src="images/coordinator-zh-tw.png" alt="中文版：協調者把十座國家公園查核分派給搜尋 Worker，再綜合回報">
+        </picture>
+        <figcaption class="figure-caption">圖 4b：繁體中文版；手機版將流程改為由上而下</figcaption>
+      </figure>
+
+      <p>Cookbook 的例子很具體：Fable 5 Coordinator 本身沒有網頁工具，只負責挑出十座公園、交付任務、審閱回報與組合答案；Sonnet 5 Worker 才真正使用 Web Search 與 Web Fetch。這種設計的價值不只是便宜，也包括把大量原始頁面留在各自的 Worker Context，避免全部擠進 Coordinator 的對話。</p>
+
+      <div class="alert alert-note">
+        <div class="alert-title">這是一組實驗結果，不是固定折扣</div>
+        在作者維持相同查核嚴謹度的一組配對執行中，團隊約便宜 2.5 倍、快 3 倍，並有 84% 至 98% 的 Input Token 以 Worker 費率計價。<strong class="key-point">Token 量與比率會隨執行改變，穩定的是工作分流結構，不是這三個數字</strong>。
+      </div>
+
+      <h2 id="tech-section-5">真正困難的工程邊界，藏在「分出去」之後</h2>
+
+      <p>多代理並不會自動讓系統又快又便宜。每開一個 Worker 都有固定啟動成本，任務切得太碎，協調費反而會吃掉節省。問題若很窄，也沒有足夠的閱讀量可以攤平委派成本。若原始文件需要細膩判斷，便宜 Worker 還可能在摘要時刪掉真正重要的訊號。</p>
+
+      <p>更深一層的風險是「驗證錯的問題」。Cookbook 的實驗曾把公園清單建立在模型記憶上，後續每個 Worker 即使都忠實查核，仍無法修正一開始選錯對象的前提。這說明<strong class="key-point">平行查核只能提高被交付子問題的可靠度，不能替代 Coordinator 對問題分解本身的驗證</strong>。</p>
+
+      <h3>Context 隔離，不等於執行環境隔離</h3>
+      <p>Managed Agents 的 Agent <strong class="key-point">各自擁有對話 Thread，卻共享同一個 Sandbox、檔案系統與 Vault Credentials</strong>。工具、Skills、MCP Server 設定與對話 Context 不會自動共享，但多個 Agent 可能同時改到相同檔案，也可能競爭同一資源。因此，權限最小化要靠每個 Agent 的工具與 MCP 配置，檔案協作則需要明確的所有權與合併策略。</p>
+
+      <p><strong class="key-point">平台目前只接受一層委派；Roster 最多列出 20 個唯一 Agent，Session 最多支援 25 個並行 Thread</strong>。這些不是瑣碎規格，而是會決定你的任務圖能不能直接映射到 Managed Agents。</p>
+
+      <p>如果介面要顯示進度，可以監看 Session-level Event Stream，也就是整個團隊共用的「活動通知」。實作者主要關心三件事：Worker 是否已建立（<code>session.thread_created</code>）、是否還在工作（<code>session.thread_status_running</code>），以及結果是否已送回 Coordinator（<code>agent.thread_message_received</code>）。只有除錯時，才需要深入某個 Worker 的完整 Thread。</p>
+
+      <p>還有一個容易漏掉的情況：任何 Worker 都可能停下來等使用者授權工具。這類請求會被帶回主要 Thread，實作者的介面必須把「允許或拒絕」送回原本那個 Worker，而不是只盯著 Coordinator 是否已經回答。</p>
+
+      <h3>帳單也有兩種讀法</h3>
+      <p>這類邊界不只出現在委派這一側，回到 Advisor 模式也一樣：帳單上，Executor 與 Advisor 是兩筆不同模型的用量。回應最外層的 <code>usage</code> 只顯示 Executor；若要算完整成本，要再看 <code>usage.iterations[]</code> 中的 Advisor 用量。顧問輸出上限也要另外設定 <code>max_tokens</code>。白話來說：<strong class="key-point">不能只看主模型的帳單，也不能以為主模型的字數上限會自動套用到顧問</strong>。</p>
+
+      <h2 id="tech-section-6">最後該怎麼選：先看工作形狀，不要先看模型名稱</h2>
+
+      <p><strong>用 Advisor</strong>，當主要模型能完成大部分工作，只在少數決策點需要第二個、更強的腦袋。典型情境是大型重構、反覆失敗的除錯，或完成前的獨立檢查。</p>
+
+      <p><strong>用 Multi-agent</strong>，當任務能切成多個界線清楚、可以平行進行的子工作，而且每個子工作都會消耗大量 Context。典型情境是多來源查核、分模組程式碼掃描與多領域專家分工。</p>
+
+      <p><strong>直接換強模型</strong>，當每一步都需要高階判斷，或原始材料的細節不能被便宜模型摘要。</p>
+
+      <p><strong>什麼都不要加</strong>，當任務短而明確，額外顧問或委派只會增加延遲與成本。</p>
+
+      <h3>上線前的最小檢查</h3>
+      <ul>
+        <li><strong>Advisor</strong>：有沒有保存完整回覆？顧問尚未完成時能否繼續等待？計算成本時有沒有把顧問用量加進去？</li>
+        <li><strong>Multi-agent</strong>：每份子任務是否夠清楚？Worker 是否只拿到必要工具？多個 Worker 同時改檔案時，是否知道誰負責哪一份？</li>
+        <li><strong>評估</strong>：以相同品質要求比較單一模型、Advisor 與 Multi-agent，同時觀察答案是否正確、花多少時間、用了多少 Token，以及失敗後重做幾次。</li>
+      </ul>
+
+      <p>這五份材料真正共同指向的，不是「小模型做事、大模型思考」這句簡化口號，而是一種更成熟的系統觀：模型能力、上下文、工具、執行緒與帳單都應該被分開配置。當你能清楚說出哪個步驟需要判斷、哪個步驟只需要可靠執行，混合模型架構才會從概念變成可量測的工程設計。</p>
+    </article>
+    </div>
+
+    <div id="panel-story" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-story" hidden>
+    <section class="source-list" aria-labelledby="story-source-title">
+      <h2 id="story-source-title">本文依據的五份材料</h2>
+      <ol>
+        <li><a href="https://x.com/ClaudeDevs/status/2074606058128224365" target="_blank" rel="noopener">ClaudeDevs：Fable 5 Advisor 模式示意</a></li>
+        <li><a href="https://platform.claude.com/docs/en/agents-and-tools/tool-use/advisor-tool" target="_blank" rel="noopener">Claude Platform：Advisor Tool</a></li>
+        <li><a href="https://code.claude.com/docs/zh-TW/advisor" target="_blank" rel="noopener">Claude Code：使用顧問工具升級困難決策</a></li>
+        <li><a href="https://platform.claude.com/docs/en/managed-agents/multi-agent" target="_blank" rel="noopener">Claude Platform：Multi-agent Sessions</a></li>
+        <li><a href="https://github.com/anthropics/claude-cookbooks/blob/main/managed_agents/CMA_plan_big_execute_small.ipynb" target="_blank" rel="noopener">Claude Cookbook：Plan Big, Execute Small</a></li>
+      </ol>
+    </section>
+
+    <div class="toc">
+      <div class="toc-title">故事導覽</div>
+      <ul>
+        <li><a href="#story-section-1">開場：一間工作室的用人難題</a></li>
+        <li><a href="#story-section-2">打給老師傅：顧問只出主意，不接工程</a></li>
+        <li><a href="#story-section-3">顧問進了日常工具箱之後</a></li>
+        <li><a href="#story-section-4">換一種局面：把活兒真的分下去</a></li>
+        <li><a href="#story-section-5">分工的暗礁：故事裡沒說的後半段</a></li>
+        <li><a href="#story-section-6">收尾：先看活兒的形狀，再決定請誰</a></li>
+      </ul>
+    </div>
+
+    <article>
+      <p>先說一個很日常的場景。有一間手藝出名的裝修工作室，老闆手上只有兩種人可以派：一位收費極高、眼光極準的老師傅，還有幾位手腳俐落、工錢便宜的年輕師傅。今天接了一個大案子，老屋翻新。你猜這種案子最花錢的是哪個環節？不是最後刷漆貼磚那幾天，而是前面那一大段：拆牆、查管線、翻圖紙、試水電，改了又改。AI Agent 做事也是同一回事，<strong class="key-point">最貴的往往不是最後那幾句答案，而是前期大量的閱讀、搜尋、測試與反覆嘗試</strong>。</p>
+
+      <p>那老闆該怎麼派人？全程請老師傅坐鎮，品質當然好，但連搬磚、查型錄這種例行事都用最高的鐘點費計價。全程只用年輕師傅呢？帳面省了，卻可能在走錯方向、打掉重做、漏檢瑕疵上加倍賠回去。Anthropic 這五份材料講的，就是這道用人題的兩種解法：一種叫 Advisor Tool（顧問工具），一種叫 Managed Agents 的 Multi-agent（多代理協作）。故事裡會反覆出現四個角色，先讓他們亮個相：</p>
+
+      <div class="table-scroll" role="region" aria-label="故事角色對照表" tabindex="0">
+        <table>
+          <thead><tr><th>故事裡的角色</th><th>技術名字</th><th>他在做什麼</th></tr></thead>
+          <tbody>
+            <tr><td>埋頭做事的主力師傅</td><td><code>Executor</code></td><td>一路把任務做完，最後的成品由他交出</td></tr>
+            <tr><td>被臨時請來的老顧問</td><td><code>Advisor</code></td><td>只給方向建議，不接手工作</td></tr>
+            <tr><td>分派工作的工頭</td><td><code>Coordinator</code></td><td>把案子拆開、派出去、收回來、拼成答案</td></tr>
+            <tr><td>接下一件明確活兒的班底成員</td><td><code>Worker</code>（Subagent）</td><td>在自己的獨立工作間裡完成一件事</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="story-section-1">開場：一間工作室的用人難題</h2>
+
+      <p>回到那間工作室。老闆想了想，發現真正聰明的派法不是「全用貴的」，也不是「全用便宜的」，而是看清楚工作的兩種質地：有些步驟只是大量消耗工時的執行，讀資料、跑腿、試東西；有些時刻卻會決定整條路線，定計畫、判斷一個模糊的失敗到底是怎麼回事、驗收「這樣算不算做完了」。<strong class="key-point">把昂貴的能力放在少數關鍵位置，把大量可以講清楚的閱讀與操作，交給較快、較便宜的幫手</strong>，這就是整套故事的核心。</p>
+
+      <p>不過這裡要先潑一盆冷水：沒有什麼「一成時間做決策、九成時間做執行」的黃金比例。判斷標準是活兒本身的結構，如果每一步都需要最高段的手藝，拆工沒有意義；如果案子短到根本沒有需要拿主意的路口，多請人來協調反而只是多花錢。</p>
+
+      <div class="mermaid-container">
+        <div class="mermaid">
+flowchart TD
+  U(["使用者任務"])
+  C["決策層<br/>Coordinator 或 Advisor<br/>規劃、修正路線、整合"]
+  W1["搜尋與抓取<br/>大量閱讀網頁"]
+  W2["程式碼與日誌<br/>掃描大量內容"]
+  W3["測試與工具<br/>執行可驗證操作"]
+  O(["有證據的最終結果"])
+
+  subgraph DECISION["高能力決策層"]
+    C
+  end
+  subgraph EXECUTION["高 Token 執行層"]
+    W1
+    W2
+    W3
+  end
+
+  U --> C
+  C -->|"交付清楚任務"| W1
+  C -->|"交付清楚任務"| W2
+  C -->|"交付清楚任務"| W3
+  W1 -. "證據與摘要" .-> C
+  W2 -. "發現與風險" .-> C
+  W3 -. "測試結果" .-> C
+  C --> O
+
+  classDef user fill:#e8f0f7,stroke:#3f6f8f,color:#183042,stroke-width:2px;
+  classDef decision fill:#cf7656,stroke:#703721,color:#ffffff,stroke-width:2px;
+  classDef worker fill:#ffffff,stroke:#47705a,color:#1d3327,stroke-width:2px;
+  classDef output fill:#e5f2e8,stroke:#47705a,color:#183423,stroke-width:2px;
+  class U user;
+  class C decision;
+  class W1,W2,W3 worker;
+  class O output;
+  style DECISION fill:#fff4ef,stroke:#cf7656,stroke-width:1px
+  style EXECUTION fill:#f2f7f3,stroke:#7ea68b,stroke-width:1px
+        </div>
+        <div class="mermaid-caption">圖 1：整個故事的舞台佈景，樓上坐著拿主意的人（決策層的 Coordinator 或 Advisor），樓下是滿頭大汗跑腿讀資料的人（執行層）。案子從上面進來，拆成清楚的任務往下發；證據與摘要再一層層送回樓上，拼成有憑有據的答案。</div>
+      </div>
+
+      <h2 id="story-section-2">打給老師傅：顧問只出主意，不接工程</h2>
+
+      <p>第一種解法是這樣的。主力師傅（Executor）照常一個人做整個案子，每一輪都是他動手。但他的工具腰帶上多了一支專線電話：遇到不好判斷的路口，比如「這面牆到底能不能拆？」他可以撥給一位更資深的老顧問（Advisor）。老顧問拿起電話，不用師傅從頭講一遍：他看得到整個案子的完整對話、手上有哪些工具、之前每一步的結果，甚至師傅這一輪已經寫到一半的東西。看完，他給一句方向：「先查承重，別急著動。」然後掛電話。</p>
+
+      <p>妙的地方在於，這通電話是「總機代接」的。在 Claude 的系統裡，Advisor 是一種 Server Tool，由 Anthropic 的伺服器代為執行的工具。開發者只要在原本的請求裡登記「有這位顧問可以問」，師傅需要時自己會撥號，伺服器代為把顧問請出來；開發者不必自己再搭一條「把對話抄一份給另一個模型」的線路。開工前只要回答三個問題：主力師傅是誰（Executor Model）？顧問請誰（Advisor Model）？一趟請求裡最多准他打幾通（<code>max_uses</code>，注意，<strong class="key-point">這是「單次請求內」的通話上限，不是整段合作關係的總次數</strong>）？</p>
+
+      <figure class="section-figure official">
+        <img src="images/advisor-official.jpg" alt="官方英文圖：Sonnet 5 Executor 按需呼叫 Fable 5 Advisor">
+        <figcaption class="figure-caption">圖 2a：官方原圖。左邊小方塊是每一輪都在轉的主力師傅（Sonnet 5），右邊大方塊是平常不出現、被撥號才亮燈的老顧問（Fable 5）。</figcaption>
+      </figure>
+      <figure class="section-figure localized">
+        <picture>
+          <source media="(max-width: 768px)" srcset="images/advisor-zh-tw-mobile-story.png">
+          <img src="images/advisor-zh-tw-story.png" alt="場景插畫：主力師傅在工作檯埋頭工作，卡住時撥電話給老顧問，顧問只回一句策略建議">
+        </picture>
+        <figcaption class="figure-caption">圖 2b：故事場景插畫版，左邊的主力師傅埋頭工作，卡住時撥電話給右邊的老顧問，顧問回一句策略建議就退場。手機上會換成直式版本。</figcaption>
+      </figure>
+
+      <p>這段關係最容易被誤會的一點是：<strong class="key-point">老顧問從頭到尾不接手工程，不碰工具，最後交件的仍然是主力師傅</strong>。省錢的邏輯不是「顧問免費」，他每開口一次都按顧問等級的費率另外計價，而是最強的腦袋不必生成全部的產出。</p>
+
+      <h3>電話內容要留底，不能只記結論</h3>
+
+      <p>還有幾條「電話禮儀」。第一，某些頂級顧問（用 Fable 5 或 Mythos 5 當顧問時）的回覆在你這端可能是一個看不到內文的密封信封（<code>advisor_redacted_result</code>），師傅在伺服器那端讀得到，你讀不到。這只是回覆格式與可觀測性的差異，<strong class="key-point">不能自作多情地當成一種額外的隱私保證</strong>；想看明文，可以改請會回傳明文回覆（<code>advisor_result</code>）的相容顧問。</p>
+
+      <p>第二，通話紀錄要完整留底。進入下一輪時，顧問的完整回覆（<code>advisor_tool_result</code>）要原封不動存回對話紀錄，不能只抄一句結論，否則整個系統會忘記「問過顧問、顧問說了什麼」；後續每趟請求也要繼續登記同一位顧問。</p>
+
+      <p>第三，接電話的人（你的程式）要看懂三種鈴聲，這套規矩叫 Response Loop（回應迴圈）：聽到「做完了」（<code>end_turn</code>）就收工；聽到「顧問還在想」（<code>pause_turn</code>），<strong class="key-point">這不是故障，是請你用相同設定再送一次、等他想完</strong>；只有聽到一般的「請幫我動手用工具」（<code>tool_use</code>），才需要你的程式真的去執行。不管聽到哪一種，先把完整內容存進對話紀錄再說。而且要有個心理準備：顧問那頭偶爾失靈時，師傅通常還能自己繼續，降級後怎麼辦是你產品要先想好的事。</p>
+
+      <p>最後兩件跟錢有關的小事。想幫顧問的通話開快取（Advisor-side caching）？如果一段對話只會打一、兩通，先別開，寫入快取的成本通常比省下的多，<strong class="key-point">大約要到第三通才打平</strong>；短案子不值得，長期跑的 Agent Loop 才值得評估，而且設定要全程一致。想管住愛長篇大論的顧問？可以在工具設定裡限制他單次回覆的長度（<code>max_tokens</code>，最低 1024）。官方在一個困難推理測試（40 組樣本）中把上限設成 2048，顧問的平均輸出量約減少 7 倍，幾乎沒被腰斬、也沒測到品質下降，但請記得，這是特定測試場景的結果，不是通用保證；另外，上限設得比顧問模型本身的輸出天花板還高，會直接被拒絕。</p>
+
+      <h2 id="story-section-3">顧問進了日常工具箱之後</h2>
+
+      <p>這套「專線電話」在 Claude Code 這個日常開發工具裡，被包成三個開關：開工時喊一聲 <code>claude --advisor opus</code>（只在這次 Session 生效）、寫進設定檔 <code>{"advisorModel":"opus"}</code>（變成永久預設），或做到一半在對話裡用 <code>/advisor</code> 隨時切換。至於什麼時候撥電話，仍由主力師傅自己判斷，常見的時機是提交方案之前、同一個錯誤反覆出現時，還有宣布「做完了」之前。</p>
+
+      <p>但配對有規矩：<strong class="key-point">顧問的能力不能低於主力師傅</strong>，你不會請一個學徒來指導老師傅。Claude Code 會在送出請求前先檢查這件事，不相容的顧問根本不會被附加上去。配對表大致是：Haiku 4.5 當主力，可以請 Fable、Opus、Sonnet 任何一位；Sonnet 5 可以請 Fable、Opus、Sonnet 5；Opus 4.7 以上只能請 Fable 或 Opus 4.7、4.8；而 Fable 5 已經站在頂樓，只能請同級的 Fable 5。也要知道這項功能還在實驗階段：Claude Code 至少要 v2.1.98，想請 Fable 5 當顧問要 v2.1.170 以上外加組織存取權，而且<strong class="key-point">只支援 Anthropic API，放在 Bedrock、Google Cloud Agent Platform 或 Microsoft Foundry 上都用不了</strong>。</p>
+
+      <p>官方還試過一招：在對話裡主動提醒師傅「必要時記得問顧問喔」（Nudge）。結果很有意思，效果完全看師傅是誰。對 Haiku 這位資淺師傅，提醒有用，通過率約提升 7 個百分點；對 Sonnet，提醒了也沒有可測得的改善。</p>
+
+      <p>對 Opus 這種老手，<strong class="key-point">官方明確說別提醒，實測通過率反而略為下降</strong>，就像在資深師傅耳邊碎念，只會打亂他的節奏。</p>
+
+      <p>時機也講究。官方數據顯示，任務通常要到第 7 輪以後才真正卡住，若在第 2 輪就急著提醒，顧問會在資訊還不足時被叫出來，通過率反而掉約 3 到 4 個百分點。所以先觀察你的案子通常在第幾輪遇到真正的不確定，再決定要不要提醒、何時提醒。</p>
+
+      <h2 id="story-section-4">換一種局面：把活兒真的分下去</h2>
+
+      <p>現在換一個劇本。老闆接到的不是「這面牆能不能拆」這種單點難題，而是「這裡有十件可以同時做的事」。這時打電話請教就不對路了，你需要的不是顧問，是一個工頭（Coordinator）帶一群班底（Worker）。這就是 Managed Agents 的 Multi-agent 玩法：工頭替每位成員開一個獨立的工作間（Session Thread），把一件完整的子任務交出去；每位成員有自己的模型、自己的開工守則（System Prompt）、自己的工具和自己的對話紀錄，可以平行開工，做完把濃縮過的成果交回來。</p>
+
+      <p>組班的順序可以記成四步：先定義成員會做什麼，再建立工頭，接著把成員登記進工頭的點名簿（技術名稱叫 <code>multiagent.agents</code> Roster），最後開一個 Session 正式開工（工頭派活用的工具叫 <code>agent_toolset_20260401</code>）。這裡有個容易吃虧的細節：<strong class="key-point">Roster 是建立工頭那一刻拍下的「成員名冊快照」（Snapshot）</strong>。之後某位成員升級成新版本，舊工頭手上的名冊還是指向舊版；要把工頭本身更新一次，新版本才真的上工。</p>
+
+      <figure class="section-figure official">
+        <img src="images/coordinator-official.png" alt="官方英文圖：Fable 5 Coordinator 分派國家公園查核給 Sonnet 5 Search Worker">
+        <figcaption class="figure-caption">圖 4a：Cookbook 的官方架構圖。中間那位是不碰網頁工具的工頭（Fable 5 Coordinator），任務卡發給一排真正上網查資料的成員（Sonnet 5 Search Worker）。</figcaption>
+      </figure>
+      <figure class="section-figure localized">
+        <picture>
+          <source media="(max-width: 768px)" srcset="images/coordinator-zh-tw-mobile-story.png">
+          <img src="images/coordinator-zh-tw-story.png" alt="場景插畫：工頭發任務卡給幾位成員，成員各自到圖書館查資料，只把濃縮後的發現交回工頭">
+        </picture>
+        <figcaption class="figure-caption">圖 4b：故事場景插畫版，左邊的工頭發任務卡，成員各自到圖書館查資料，只把濃縮後的發現交回工頭手上。手機上流程改為由上而下。</figcaption>
+      </figure>
+
+      <p>Cookbook 給的示範案例叫「Plan Big, Execute Small」（大處著眼，小處執行）：Fable 5 這位頂級工頭手上完全沒有網頁工具，他只做四件事，挑出十座國家公園、寫任務卡、審每一份回報、把答案拼起來；真正拿著 Web Search 和 Web Fetch 上網翻頁面的，是十位 Sonnet 5 成員。這樣做的價值不只是省錢：<strong class="key-point">成千上萬字的原始網頁全部留在各個成員自己的工作間（Worker Context）裡，不會擠爆工頭的對話</strong>。至於帳單呢？在這一組配對實驗裡，團隊做法約便宜 2.5 倍、快 3 倍，並有 84% 至 98% 的輸入閱讀量（Input Token）是以便宜的成員費率計價的。但務必記住：這是單組實驗的結果，不是固定折扣，每次執行的數字都會變，<strong class="key-point">真正穩定的是「大量閱讀被分流到便宜端」這個結構，不是那三個數字</strong>。</p>
+
+      <h2 id="story-section-5">分工的暗礁：故事裡沒說的後半段</h2>
+
+      <p>講到這裡都是分工的甜頭，該講暗礁了。第一礁：每開一個成員的工作間都有固定的開張成本，任務切得太碎，協調費會把省下的吃回去；問題太窄、沒有足夠的閱讀量可以攤平委派成本，也不值得分出去。第二礁：便宜的成員在濃縮回報時，可能把需要細膩判斷的關鍵訊號一起刪掉，摘要會失真。第三礁最陰險，叫<strong class="key-point">「驗證錯的問題」：Cookbook 的實驗曾把那份公園清單建立在模型自己的記憶上，之後十位成員個個查得一絲不苟，卻沒有人能修正「一開始就選錯對象」這個前提</strong>。平行查核只能提高「被交付的子問題」的可靠度，替代不了工頭對「問題拆得對不對」的驗證。</p>
+
+      <p>第四礁是最常被誤解的一條界線：這些成員隔開的是彼此的對話（各自的 Session Thread），<strong class="key-point">不是彼此的工作環境，所有人共用同一個沙箱、同一套檔案系統、同一批保險櫃鑰匙（Vault Credentials）</strong>。工具、Skills、MCP Server 設定、對話歷史不會自動共享，但兩位成員完全可能同時改到同一份檔案、搶同一個資源。對策是老派但有效的工地管理：權限最小化要靠每位成員各自的工具與 MCP 配置去收斂，檔案協作要先講好誰擁有哪份檔案、改完怎麼合併。</p>
+
+      <p>平台本身也有幾條寫死的硬規矩：<strong class="key-point">只准一層委派，成員不能再往下轉包；點名簿（Roster）最多 20 個唯一成員；一個 Session 最多 25 條並行的工作間（Thread）</strong>。你的任務圖能不能直接搬上來，先過這三關。</p>
+
+      <p>那老闆怎麼知道工地進度？看整個團隊共用的活動佈告欄，Session-level Event Stream（事件串流）。日常只需要盯三種通知：某位成員的工作間開張了（<code>session.thread_created</code>）、他還在幹活（<code>session.thread_status_running</code>）、成果已經送回工頭手上（<code>agent.thread_message_received</code>）；只有出事要查案時，才需要走進某位成員的工作間翻他的完整對話。另外有件容易漏掉的事：任何一位成員都可能停下來，等使用者點頭才敢用某個工具，這種請求會被送回主要通道，你的介面必須把「允許」或「拒絕」送回<strong class="key-point">原本停下來的那位成員</strong>，光盯著工頭是沒有用的。</p>
+
+      <h3>月底看帳單，記得翻到第二頁</h3>
+
+      <p>帳單這件事，兩種玩法都有陷阱。以顧問模式來說，主力師傅和顧問是兩筆不同費率的帳：回覆最外層的用量欄（<code>usage</code>）只列了師傅那筆，顧問的鐘點藏在裡層的 <code>usage.iterations[]</code>，要加起來才是全貌。而且師傅的回覆長度上限不會自動套用到顧問身上，顧問的上限要另外設。一句話：<strong class="key-point">別只看第一頁帳單，也別以為給師傅立的規矩顧問會自動遵守</strong>。</p>
+
+      <h2 id="story-section-6">收尾：先看活兒的形狀，再決定請誰</h2>
+
+      <p>故事說完，選擇題其實只有四個選項，而且判斷依據是活兒的形狀，不是模型的名氣。</p>
+
+      <p><strong>請顧問（Advisor）</strong>：當主力模型能做完大部分工作，只在少數路口需要第二個更強的腦袋，典型場景是大型重構、反覆失敗的除錯、宣布完工前的獨立檢查。</p>
+
+      <p><strong>組工班（Multi-agent）</strong>：當任務能切成界線清楚、可以平行做的子工作，而且每一份都要吞大量資料，典型場景是多來源查核、分模組掃程式碼、多領域分工。</p>
+
+      <p><strong>直接換強模型</strong>：當每一步都需要高階判斷，或者原始材料的細節禁不起便宜模型摘要。</p>
+
+      <p><strong>什麼都不加</strong>：當案子短而明確，這時多請的每一個人都只是延遲和帳單。</p>
+
+      <h3>開工前的三行檢查單</h3>
+      <ul>
+        <li><strong>請了顧問</strong>：完整回覆有留底嗎？顧問還在想（<code>pause_turn</code>）的時候等得下去嗎？算成本時把顧問那筆帳加進去了嗎？</li>
+        <li><strong>組了工班</strong>：每張任務卡夠清楚嗎？成員是不是只拿到必要的工具？兩位成員同時改檔案時，知道誰負責哪份嗎？</li>
+        <li><strong>還在猶豫</strong>：用相同的品質要求，把單一模型、顧問、工班三種做法各跑一遍，比正確率、時間、Token 用量、失敗重做的次數。</li>
+      </ul>
+
+      <p>五份材料兜在一起，講的其實不是「小模型做事、大模型思考」這句口號，而是一個更務實的道理：<strong class="key-point">模型能力、上下文、工具、執行緒、帳單，是五樣可以分開配置的東西</strong>。哪一步需要判斷、哪一步只需要可靠地執行，當你能把這句話講清楚，混合模型才會從一個漂亮的概念，變成一套量得出來的工程設計。</p>
+
+    </article>
+    </div>
+
+    <footer>
+      <p>© 2026 Deep Reader Guide. Standalone Publish-Ready HTML.</p>
+    </footer>
+  </div>
+
+  <!-- Scroll to Top Button -->
+  <button id="back-to-top" title="返回頂部">▲</button>
+
+  <!-- Lightbox Overlay -->
+  <div class="lightbox" id="lightbox">
+    <span class="lightbox-hint">點擊或按 Esc 關閉</span>
+    <img src="" alt="">
+  </div>
+
+  <script>
+    // Scroll to Top Button Logic
+    var backToTopBtn = document.getElementById("back-to-top");
+    window.addEventListener("scroll", function() {
+      if (window.scrollY > 300) {
+        backToTopBtn.classList.add("show");
+      } else {
+        backToTopBtn.classList.remove("show");
+      }
+    });
+    backToTopBtn.addEventListener("click", function() {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    });
+
+    // Lightbox Logic
+    (function(){
+      var lightbox = document.getElementById("lightbox");
+      var lightboxImg = lightbox.querySelector("img");
+      function openLightbox(imgUrl, imgAlt){
+        lightboxImg.src = imgUrl;
+        lightboxImg.alt = imgAlt || "Enlarged view";
+        lightbox.classList.add("is-open");
+      }
+      function closeLightbox(){ 
+        lightbox.classList.remove("is-open"); 
+        lightboxImg.src = ""; 
+      }
+      
+      // Wire up SVG click-to-enlarge for Mermaid
+      document.querySelectorAll(".mermaid-container").forEach(function(container){
+        container.style.cursor = "zoom-in";
+        container.addEventListener("click", function(e){
+          var svg = container.querySelector("svg");
+          if (svg) {
+            var svgString = new XMLSerializer().serializeToString(svg);
+            var svgBlob = new Blob([svgString], {type: "image/svg+xml;charset=utf-8"});
+            var URL = window.URL || window.webkitURL || window;
+            var blobURL = URL.createObjectURL(svgBlob);
+            openLightbox(blobURL, "Architecture Diagram");
+          }
+        });
+      });
+
+      // Wire up normal image elements under .section-figure
+      document.querySelectorAll("figure.section-figure img").forEach(function(img){
+        img.addEventListener("click", function(){
+          openLightbox(img.currentSrc || img.src, img.alt);
+        });
+      });
+      
+      lightbox.addEventListener("click", closeLightbox);
+      document.addEventListener("keydown", function(e){
+        if (e.key === "Escape") closeLightbox();
+      });
+    })();
+
+    // Tab Switch Logic (技術版 / 白話版): initial activation + Mermaid render
+    // live in the module script in <head> (see comment there for why). This
+    // just wires up clicks to the shared window.__activateTab function.
+    (function(){
+      document.querySelectorAll(".tab-btn").forEach(function(btn){
+        btn.addEventListener("click", function(){ window.__activateTab(btn.dataset.target); });
+      });
+    })();
+  </script>
+</body>
+</html>
